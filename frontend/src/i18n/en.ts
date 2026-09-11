@@ -350,6 +350,7 @@ export const en: Translations = {
     verify_failed: 'Verification failed, please try again',
     code_resent: 'Verification code resent',
     add_school_email_hint: 'Add a school email (.edu / .edu.cn / .edu.xx / .org) to verify your student identity',
+    school_email_benefits: 'Verified users get a “Verified” badge to make their reviews more credible. Your username still shows only your display name — your school email is never displayed.',
     sending: 'Sending…',
     send_code: 'Send Code',
   },

@@ -348,6 +348,7 @@ export const zh = {
     verify_failed: '验证失败，请重试',
     code_resent: '验证码已重新发送',
     add_school_email_hint: '添加学校邮箱（.edu / .edu.cn / .edu.xx / .org）完成学生身份认证',
+    school_email_benefits: '验证用户将获得“已验证”星标以增加评论的可信度，用户名仍只显示昵称，不会显示学校邮箱',
     sending: '发送中…',
     send_code: '发送验证码',
   },

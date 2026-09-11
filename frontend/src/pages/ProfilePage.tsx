@@ -289,6 +289,9 @@ export default function ProfilePage() {
               <p className="text-sm text-gray-500">
                 {t.profile.add_school_email_hint}
               </p>
+              <p className="text-xs text-gray-500 leading-relaxed">
+                {t.profile.school_email_benefits}
+              </p>
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2">
                 <input
                   type="email"
