@@ -4,7 +4,12 @@ import path from 'path'
 import { parseHomeCounts } from './src/types/homeCounts.ts'
 
 async function getBuildCounts() {
-  for (const url of [process.env.HOME_COUNTS_URL, process.env.PREVIOUS_HOME_COUNTS_URL]) {
+  const sources = [
+    ['gateway', process.env.HOME_COUNTS_URL],
+    ['public API', process.env.PUBLIC_HOME_COUNTS_URL],
+    ['previous release', process.env.PREVIOUS_HOME_COUNTS_URL],
+  ]
+  for (const [name, url] of sources) {
     if (!url) continue
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(12_000) })
@@ -15,7 +20,7 @@ async function getBuildCounts() {
     } catch {
       // A release can use the previous snapshot or start with the live API.
     }
-    console.warn('Homepage count snapshot unavailable from the configured source.')
+    console.warn(`Homepage count snapshot unavailable from ${name}.`)
   }
   return null
 }
