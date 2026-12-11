@@ -2,13 +2,13 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.middleware.rate_limit import limiter
 
-from app.config import settings
 from app.database import get_db
 from app.models.user import User, VerificationType
 from app.models.verification_code import VerificationCode, VerificationPurpose
@@ -20,7 +20,7 @@ from app.schemas.user import (
 )
 from app.utils.auth import (
     hash_password, verify_password, create_access_token,
-    get_current_user,
+    get_current_user, token_subject,
 )
 
 logger = logging.getLogger(__name__)
@@ -114,8 +114,7 @@ def _upsert_verification_code(db: Session, email: str, purpose: VerificationPurp
         created_at=now,
     )
     db.add(entry)
-    db.commit()
-    db.refresh(entry)
+    db.flush()
     return entry
 
 
@@ -152,7 +151,7 @@ def send_signup_verification(request: Request, body: SendSignupVerificationReque
     _enforce_send_limits(db, email, VerificationPurpose.signup)
 
     code = _generate_code()
-    entry = _upsert_verification_code(db, email, VerificationPurpose.signup, code)
+    _upsert_verification_code(db, email, VerificationPurpose.signup, code)
 
     from app.utils.email import send_verification_email
     if not send_verification_email(email, code, purpose="注册"):
@@ -161,17 +160,18 @@ def send_signup_verification(request: Request, body: SendSignupVerificationReque
         # attempt does not consume the address's send quota, and tell the user the
         # truth so they can correct a mistyped address instead of waiting for mail
         # that will never arrive.
-        db.delete(entry)
-        db.commit()
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="验证码发送失败，请确认邮箱地址是否正确，或稍后重试",
         )
+    db.commit()
     return {"message": "验证码已发送，请查看邮箱"}
 
 
 @router.post("/verify-signup-code")
-def verify_signup_code(body: VerifySignupCodeRequest, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def verify_signup_code(request: Request, response: Response, body: VerifySignupCodeRequest, db: Session = Depends(get_db)):
     """验证注册邮箱验证码"""
     email = body.email.lower()
     entry = _get_valid_entry(db, email, VerificationPurpose.signup)
@@ -180,11 +180,16 @@ def verify_signup_code(body: VerifySignupCodeRequest, db: Session = Depends(get_
 
     entry.verified = True
     db.commit()
-    return {"message": "邮箱验证成功"}
+    # UUID4 receipt for this verified challenge. The cookie also supports
+    # clients using the previous two-step signup UI.
+    response.set_cookie("gc_signup", str(entry.id), max_age=int(CODE_TTL.total_seconds()),
+                        httponly=True, secure=request.url.scheme == "https", samesite="strict", path=None)
+    response.headers["Cache-Control"] = "no-store"
+    return {"message": "邮箱验证成功", "signup_proof": str(entry.id)}
 
 
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
-def register(user_in: UserCreate, db: Session = Depends(get_db)):
+def register(request: Request, response: Response, user_in: UserCreate, db: Session = Depends(get_db)):
     """注册新用户，返回用户信息及 JWT 令牌"""
     email = user_in.email.lower()
     existing = db.query(User).filter(User.email == email).first()
@@ -199,13 +204,13 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
             VerificationCode.purpose == VerificationPurpose.signup,
         )
         .order_by(VerificationCode.created_at.desc())
+        .with_for_update()
         .first()
     )
-    is_pre_verified = (
-        entry is not None
-        and entry.verified
-        and datetime.now(timezone.utc) <= _as_utc(entry.expires_at)
-    )
+    proof = str(user_in.signup_proof) if user_in.signup_proof else request.cookies.get("gc_signup")
+    if (entry is None or not entry.verified or proof != str(entry.id)
+            or datetime.now(timezone.utc) >= _as_utc(entry.expires_at)):
+        raise HTTPException(status_code=400, detail="请重新验证注册邮箱")
 
     is_edu = is_edu_email(user_in.email)
     user = User(
@@ -213,22 +218,27 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
         hashed_password=hash_password(user_in.password),
         display_name=user_in.display_name,
         bio=user_in.bio,
-        is_email_verified=is_edu or is_pre_verified,
+        is_email_verified=True,
         is_student_verified=is_edu,
         verification_type=VerificationType.email_edu if is_edu else VerificationType.none,
         tos_agreed_at=datetime.now(timezone.utc) if user_in.tos_agreed else None,
     )
     db.add(user)
-    db.commit()
-    db.refresh(user)
-
-    # Clean up verification rows for this address
-    if entry:
+    try:
+        db.flush()
         db.query(VerificationCode).filter(
             VerificationCode.email == email,
             VerificationCode.purpose == VerificationPurpose.signup,
         ).delete(synchronize_session=False)
         db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(User.id).filter(User.email == email).first():
+            raise HTTPException(status_code=400, detail="该邮箱已被注册")
+        raise
+    db.refresh(user)
+    response.delete_cookie("gc_signup", path=None)
+    response.headers["Cache-Control"] = "no-store"
 
     # Generate JWT for auto-login
     token = create_access_token(user.id)
@@ -254,15 +264,10 @@ def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends(), db
 @router.post("/verify-email")
 def verify_email(token: str, db: Session = Depends(get_db)):
     """通过令牌验证邮箱"""
-    from jose import JWTError, jwt
-    from app.config import settings
-    import uuid
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        user_id = payload.get("sub")
-    except JWTError:
+    user_id = token_subject(token, "verify-email")
+    if user_id is None:
         raise HTTPException(status_code=400, detail="无效的验证链接")
-    user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
+    user = db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
     user.is_email_verified = True
@@ -279,6 +284,8 @@ def verify_student(
 ):
     """学生身份认证"""
     if verification_type == "email_edu":
+        if not current_user.is_email_verified:
+            raise HTTPException(status_code=403, detail="请先验证您的邮箱")
         if not is_edu_email(current_user.email):
             raise HTTPException(status_code=400, detail="只有教育邮箱 (.edu*) 或 .org 邮箱可以通过邮箱认证")
         current_user.is_student_verified = True
@@ -319,17 +326,18 @@ def send_verification(
     current_user.school_email_verified = False
     current_user.verification_code = code
     current_user.verification_code_expires_at = datetime.now(timezone.utc) + CODE_TTL
-    db.commit()
-
     from app.utils.email import send_verification_email
-    if send_verification_email(email, code, purpose="学校邮箱"):
-        return {"message": "验证码已发送，请查看邮箱"}
-    logger.warning("Verification email send failed for school email %s", email)
-    return {"message": "验证码发送失败，请稍后重试"}
+    if not send_verification_email(email, code, purpose="学校邮箱"):
+        db.rollback()
+        raise HTTPException(status_code=502, detail="验证码发送失败，请稍后重试")
+    db.commit()
+    return {"message": "验证码已发送，请查看邮箱"}
 
 
 @router.post("/verify-school-email")
+@limiter.limit("10/minute")
 def verify_school_email(
+    request: Request,
     body: VerifySchoolEmailRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -338,7 +346,7 @@ def verify_school_email(
     if not current_user.verification_code or not current_user.verification_code_expires_at:
         raise HTTPException(status_code=400, detail="请先发送验证码")
 
-    if datetime.now(timezone.utc) > current_user.verification_code_expires_at:
+    if datetime.now(timezone.utc) > _as_utc(current_user.verification_code_expires_at):
         raise HTTPException(status_code=400, detail="验证码已过期，请重新发送")
 
     if body.code != current_user.verification_code:
@@ -367,21 +375,22 @@ def send_reset_verification(request: Request, body: SendSignupVerificationReques
     _enforce_send_limits(db, email, VerificationPurpose.password_reset)
 
     code = _generate_code()
-    entry = _upsert_verification_code(db, email, VerificationPurpose.password_reset, code)
+    _upsert_verification_code(db, email, VerificationPurpose.password_reset, code)
 
     from app.utils.email import send_verification_email
     if not send_verification_email(email, code, purpose="密码重置"):
-        db.delete(entry)
-        db.commit()
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="验证码发送失败，请确认邮箱地址是否正确，或稍后重试",
         )
+    db.commit()
     return {"message": "验证码已发送，请查看邮箱"}
 
 
 @router.post("/verify-reset-code")
-def verify_reset_code(body: VerifySignupCodeRequest, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def verify_reset_code(request: Request, body: VerifySignupCodeRequest, db: Session = Depends(get_db)):
     """验证密码重置验证码"""
     email = body.email.lower()
     entry = _get_valid_entry(db, email, VerificationPurpose.password_reset)
@@ -394,7 +403,8 @@ def verify_reset_code(body: VerifySignupCodeRequest, db: Session = Depends(get_d
 
 
 @router.post("/reset-password")
-def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
+@limiter.limit("10/minute")
+def reset_password(request: Request, body: ResetPasswordRequest, db: Session = Depends(get_db)):
     """重置密码（使用邮箱验证码）"""
     email = body.email.lower()
     entry = _get_valid_entry(db, email, VerificationPurpose.password_reset)
@@ -410,6 +420,9 @@ def reset_password(body: ResetPasswordRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="用户不存在")
 
     user.hashed_password = hash_password(body.new_password)
+    # The reset code was delivered to the account address. This also lets
+    # legacy accounts establish ownership of their original mailbox.
+    user.is_email_verified = True
     db.delete(entry)
     db.commit()
     return {"message": "密码重置成功"}

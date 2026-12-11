@@ -1,9 +1,9 @@
+import { lazy } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { I18nProvider } from '@/i18n'
 import Layout from '@/components/Layout'
 import HomePage from '@/pages/HomePage'
 import SearchPage from '@/pages/SearchPage'
-import SupervisorPage from '@/pages/SupervisorPage'
 import LoginPage from '@/pages/LoginPage'
 import RegisterPage from '@/pages/RegisterPage'
 import ProfilePage from '@/pages/ProfilePage'
@@ -11,12 +11,15 @@ import InboxPage from '@/pages/InboxPage'
 import AboutPage from '@/pages/AboutPage'
 import NotFoundPage from '@/pages/NotFoundPage'
 import RankingsPage from '@/pages/RankingsPage'
-import SchoolAnalyticsPage from '@/pages/SchoolAnalyticsPage'
 import PublicProfilePage from '@/pages/PublicProfilePage'
 import AddSupervisorPage from '@/pages/AddSupervisorPage'
 import TermsPage from '@/pages/TermsPage'
 import MyReviewsPage from '@/pages/MyReviewsPage'
 import ForgotPasswordPage from '@/pages/ForgotPasswordPage'
+
+// These two routes bring in the chart library; the homepage doesn't use it.
+const SupervisorPage = lazy(() => import('@/pages/SupervisorPage'))
+const SchoolAnalyticsPage = lazy(() => import('@/pages/SchoolAnalyticsPage'))
 
 function SupervisorRateRedirect() {
   const { id } = useParams<{ id: string }>()

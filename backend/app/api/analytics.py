@@ -1,14 +1,15 @@
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.analytics import SupervisorAnalytics, SchoolAnalytics, RankingsResponse, OverviewStats
+from app.schemas.analytics import HomeCounts, SupervisorAnalytics, SchoolAnalytics, RankingsResponse, OverviewStats
 from app.services import analytics as analytics_service
 from app.services.analytics import VALID_DIMENSIONS
 from app.utils.auth import get_optional_current_user
+from app.utils.caching import set_public_cache
 
 router = APIRouter(prefix="/analytics", tags=["数据分析"])
 
@@ -85,6 +86,13 @@ def get_rankings(
         min_ratings=min_ratings,
         user_status=user_status,
     )
+
+
+@router.get("/home-counts", response_model=HomeCounts)
+def get_home_counts(response: Response, db: Session = Depends(get_db)):
+    counts = analytics_service.get_home_counts(db)
+    set_public_cache(response, 900)
+    return counts
 
 
 @router.get("/overview", response_model=OverviewStats)

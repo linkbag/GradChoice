@@ -1,7 +1,7 @@
 import uuid
 import threading
 from typing import Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text, func
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,7 @@ from app.schemas.analytics import (
     SchoolAnalytics,
     RankingsResponse,
     OverviewStats,
+    HomeCounts,
     ScoreBreakdown,
     PercentileRankings,
     ScoreTrend,
@@ -22,6 +23,7 @@ from app.schemas.analytics import (
 )
 
 MIN_RATINGS_FOR_PERCENTILE = 3
+MIN_INCOME_REPORTS = 3
 
 VALID_DIMENSIONS = {
     "overall": "AVG(r.overall_score)",
@@ -38,6 +40,17 @@ def _f(val, digits: int = 2) -> Optional[float]:
     if val is None:
         return None
     return round(float(val), digits)
+
+
+def _average_reported_income(db: Session, supervisor_id: uuid.UUID) -> Optional[float]:
+    # Pool all verification groups and suppress small samples to protect individual reports.
+    average = (
+        db.query(func.avg(Rating.first_year_income))
+        .filter(Rating.supervisor_id == supervisor_id)
+        .having(func.count(Rating.first_year_income) >= MIN_INCOME_REPORTS)
+        .scalar()
+    )
+    return _f(average, 0)
 
 
 def get_supervisor_analytics(
@@ -147,14 +160,6 @@ def get_supervisor_analytics(
         ScoreTrend(month=r.month, avg_overall=float(r.avg_overall), rating_count=r.rating_count)
         for r in trend_rows
     ]
-
-    # avg_first_year_income — average of non-null values across all ratings (unfiltered by user_status)
-    avg_first_year_income_raw = (
-        db.query(func.avg(Rating.first_year_income))
-        .filter(Rating.supervisor_id == supervisor_id, Rating.first_year_income.isnot(None))
-        .scalar()
-    )
-    avg_first_year_income = _f(avg_first_year_income_raw, 0) if avg_first_year_income_raw is not None else None
 
     # Comment count
     comment_count = (
@@ -273,7 +278,7 @@ def get_supervisor_analytics(
         score_trends=score_trends,
         school_avg_scores=school_avg_scores,
         national_avg_scores=national_avg_scores,
-        avg_first_year_income=avg_first_year_income,
+        avg_first_year_income=_average_reported_income(db, supervisor_id),
     )
 
 
@@ -519,6 +524,19 @@ def get_rankings(
     ]
 
     return RankingsResponse(items=items, total=total, page=page, page_size=page_size)
+
+
+def get_home_counts(db: Session) -> HomeCounts:
+    # Imported supervisors often have no school code. The search directory
+    # identifies these institutions by name, including schools with no ratings.
+    as_of = datetime.now(timezone.utc)
+    counts = db.execute(text("""
+        SELECT COUNT(*) AS total_supervisors,
+               COUNT(DISTINCT NULLIF(TRIM(school_name), '')) AS total_schools,
+               (SELECT COUNT(*) FROM ratings) AS total_ratings
+        FROM supervisors
+    """)).mappings().one()
+    return HomeCounts(**counts, as_of=as_of)
 
 
 def get_overview(db: Session) -> OverviewStats:

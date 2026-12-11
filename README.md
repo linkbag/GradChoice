@@ -25,7 +25,7 @@
 | 后端 | FastAPI (Python 3.12) |
 | 数据库 | PostgreSQL 16 |
 | ORM | SQLAlchemy 2.0 + Alembic |
-| 认证 | JWT (python-jose + passlib) |
+| 认证 | JWT (PyJWT + passlib) |
 | 容器化 | Docker + Docker Compose |
 
 ---
@@ -35,13 +35,13 @@
 ### 前置要求
 
 - Docker & Docker Compose
-- （可选）Python 3.12+ 和 Node.js 20+（用于本地开发）
+- （可选）Python 3.12 和 Node.js 22.18+（用于本地开发及测试）
 
 ### 1. 克隆仓库
 
 ```bash
-git clone https://github.com/your-org/gradchoice.git
-cd gradchoice
+git clone https://github.com/linkbag/GradChoice.git
+cd GradChoice
 ```
 
 ### 2. 配置环境变量
@@ -145,9 +145,13 @@ npm run dev
 | 导师 | `GET /supervisors/search`, `GET /supervisors/{id}` |
 | 评分 | `POST /ratings`, `GET /ratings/supervisor/{id}` |
 | 评论 | `POST /comments`, `GET /comments/supervisor/{id}` |
-| 分析 | `GET /analytics/supervisor/{id}`, `GET /analytics/rankings` |
+| 分析 | `GET /analytics/home-counts`, `GET /analytics/supervisor/{id}`, `GET /analytics/rankings` |
 | 私信 | `POST /chats`, `GET /chats`, `POST /chats/{id}/messages` |
 | 编辑申请 | `POST /edit-proposals`, `POST /edit-proposals/{id}/review` |
+
+注册时，先调用 `/auth/send-signup-verification` 发送验证码，再调用 `/auth/verify-signup-code` 验证。将返回的 `signup_proof` 随注册资料提交给 `/auth/register`。同站浏览器也可以使用验证步骤设置的短期 Cookie。
+
+首页的院校数按导师记录中去除首尾空格的非空院校名称去重，包含尚未获得评价的院校。发布构建通过 `HOME_COUNTS_URL` 读取带时间戳的公开统计。若读取失败，可通过 `PREVIOUS_HOME_COUNTS_URL` 继承上次发布的快照。浏览器先显示已有的最新快照，再向 API 更新。未配置快照的本地构建会直接向当前环境的 API 取数。
 
 ---
 

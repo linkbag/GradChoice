@@ -1,3 +1,4 @@
+import { setAccessToken } from '@/services/accessToken'
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { authApi } from '@/services/api'
@@ -22,6 +23,7 @@ export default function RegisterPage() {
   const [step, setStep] = useState<Step>('email')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
+  const [signupProof, setSignupProof] = useState('')
   const [password, setPassword] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [tosAgreed, setTosAgreed] = useState(false)
@@ -75,7 +77,8 @@ export default function RegisterPage() {
     setError(null)
     setVerifyingCode(true)
     try {
-      await authApi.verifySignupCode(email, code)
+      const res = await authApi.verifySignupCode(email, code)
+      setSignupProof(res.data.signup_proof ?? '')
       setStep('details')
     } catch (err) {
       setError(extractError(err, t.auth.error_verify_code, t.auth.error_no_connection))
@@ -101,15 +104,16 @@ export default function RegisterPage() {
 
     setLoading(true)
     try {
-      const res = await authApi.register(email, password, displayName || undefined, true)
+      const res = await authApi.register(email, password, displayName || undefined, true, signupProof)
       const { access_token } = res.data
-      localStorage.setItem('access_token', access_token)
+      setAccessToken(access_token)
       navigate('/', { replace: true })
     } catch (err) {
       if (axios.isAxiosError(err)) {
         const detail = err.response?.data?.detail
         if (typeof detail === 'string') {
           setError(detail)
+          if (err.response?.status === 400) setStep('email')
         } else if (err.response?.status === 422) {
           const errors = err.response?.data?.detail
           if (Array.isArray(errors) && errors.length > 0) {

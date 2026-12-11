@@ -1,0 +1,46 @@
+name: GradChoice checks
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-ci
+          POSTGRES_DB: gradchoice_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm test
+          npm run build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test backend and fresh database migrations
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:local-ci@127.0.0.1:5432/gradchoice_test
+          SECRET_KEY: local-ci-only-test-key-for-gradchoice
+        run: |
+          python -m pip install -r requirements.txt pytest
+          python -m pytest -q
+          alembic upgrade head
+          test -n "$(alembic current)"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'SELECT version_num FROM alembic_version' -c 'SELECT count(*) FROM verification_codes'

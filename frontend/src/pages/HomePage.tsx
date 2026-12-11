@@ -1,22 +1,36 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useI18n } from '@/i18n'
-import { analyticsApi } from '@/services/api'
-import type { OverviewStats } from '@/types'
+import { fetchHomeCounts, readHomeCounts } from '@/services/homeCounts'
 
 export default function HomePage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const principles = t.home.principles
-  const [stats, setStats] = useState<OverviewStats | null>(null)
+  const [stats, setStats] = useState(readHomeCounts)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    analyticsApi.getOverview().then((res) => setStats(res.data)).catch(() => {})
-  }, [])
+    let active = true
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 12_000)
+    setFailed(false)
+    fetchHomeCounts(controller.signal)
+      .then((counts) => { if (active) setStats(counts) })
+      .catch(() => { if (active) setFailed(true) })
+      .finally(() => clearTimeout(timeout))
+    return () => {
+      active = false
+      clearTimeout(timeout)
+      controller.abort()
+    }
+  }, [attempt])
 
+  const language = locale === 'zh' ? 'zh-CN' : 'en-US'
   const statItems = [
-    { label: t.home.stat_supervisors, value: stats ? stats.total_supervisors.toLocaleString() : '—' },
-    { label: t.home.stat_ratings, value: stats ? stats.total_ratings.toLocaleString() : '—' },
-    { label: t.home.stat_schools, value: stats ? (stats.most_active_schools?.length > 0 ? '400+' : '—') : '—' },
+    { label: t.home.stat_supervisors, value: stats?.total_supervisors },
+    { label: t.home.stat_ratings, value: stats?.total_ratings },
+    { label: t.home.stat_schools, value: stats?.total_schools },
   ]
 
   return (
@@ -55,13 +69,21 @@ export default function HomePage() {
 
       {/* Stats */}
       <section className="bg-brand-50 py-12">
-        <div className="max-w-4xl mx-auto px-4 grid grid-cols-2 md:grid-cols-3 gap-4 text-center">
+        <div className="max-w-4xl mx-auto px-4 grid grid-cols-3 gap-2 md:gap-4 text-center">
           {statItems.map((stat) => (
             <div key={stat.label}>
-              <div className="text-2xl md:text-4xl font-bold text-brand-700">{stat.value}</div>
+              <div className="text-xl sm:text-2xl md:text-4xl font-bold text-brand-700 tabular-nums">{stat.value?.toLocaleString(language) ?? '—'}</div>
               <div className="text-xs md:text-sm text-gray-600 mt-1">{stat.label}</div>
             </div>
           ))}
+        </div>
+        <div className="mt-3 text-center text-xs text-gray-600" role="status">
+          {stats && <time dateTime={stats.as_of}>{t.home.stat_as_of(new Date(stats.as_of).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' }))}</time>}
+          {!stats && !failed && t.search.loading}
+          {failed && <span className="block">
+            {t.home.stat_unavailable}{' '}
+            <button type="button" className="text-brand-700 underline" onClick={() => setAttempt(n => n + 1)}>{t.home.stat_retry}</button>
+          </span>}
         </div>
       </section>
 

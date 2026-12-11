@@ -1,3 +1,4 @@
+import { useLoggedIn } from '@/services/accessToken'
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useI18n } from '@/i18n'
@@ -9,6 +10,7 @@ import PercentileDisplay from '@/components/PercentileDisplay'
 import EditHistoryPanel from '@/components/EditHistoryPanel'
 
 type UserStatus = 'all' | 'verified' | 'unverified'
+const MASKED_USER_ID = '00000000-0000-0000-0000-000000000000'
 
 const SUB_SCORE_KEYS = ['academic', 'mentoring', 'wellbeing', 'stipend', 'resources', 'ethics'] as const
 type SubScoreKey = typeof SUB_SCORE_KEYS[number]
@@ -101,9 +103,10 @@ function formatCommentDate(iso: string, content: string): string {
 }
 
 function StarRow({ score }: { score: number }) {
+  const filled = Math.max(0, Math.min(5, Math.round(score)))
   return (
     <span className="text-yellow-400 text-sm" aria-label={`${score}`}>
-      {'★'.repeat(score)}{'☆'.repeat(5 - score)}
+      {'★'.repeat(filled)}{'☆'.repeat(5 - filled)}
     </span>
   )
 }
@@ -122,12 +125,13 @@ function RatingCard({ rating }: { rating: Rating }) {
     <div className="border border-gray-100 rounded-xl p-4 bg-gray-50">
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">
-          <Link
-            to={`/users/${rating.user_id}/profile`}
-            className="text-sm font-medium text-teal-600 hover:underline cursor-pointer"
-          >
-            {rating.display_name || t.supervisor.anonymous}
-          </Link>
+          {rating.user_id === MASKED_USER_ID ? (
+            <span className="text-sm font-medium">{rating.display_name || t.supervisor.anonymous}</span>
+          ) : (
+            <Link to={`/users/${rating.user_id}/profile`} className="text-sm font-medium text-teal-600 hover:underline">
+              {rating.display_name || t.supervisor.anonymous}
+            </Link>
+          )}
           {rating.is_verified_rating && (
             <span className="text-xs bg-teal-100 text-teal-700 px-1.5 py-0.5 rounded-full">
               {t.supervisor.verified_badge}
@@ -429,6 +433,7 @@ export default function SupervisorPage() {
   const [analytics, setAnalytics] = useState<SupervisorAnalytics | null>(null)
   const [analyticsUserStatus, setAnalyticsUserStatus] = useState<UserStatus>('all')
   const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [reviewRevision, setReviewRevision] = useState(0)
   const [ratings, setRatings] = useState<Rating[]>([])
   const [ratingsTotal, setRatingsTotal] = useState(0)
   const [comments, setComments] = useState<Comment[]>([])
@@ -469,11 +474,12 @@ export default function SupervisorPage() {
   const [editDone, setEditDone] = useState(false)
   const [editRefreshKey, setEditRefreshKey] = useState(0)
 
-  const isLoggedIn = !!localStorage.getItem('access_token')
+  const isLoggedIn = useLoggedIn()
   const [currentUserId, setCurrentUserId] = useState<string | null>(null)
 
   // Ref for scrolling to comment form
   const commentTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const popupIncomeRef = useRef<HTMLInputElement>(null)
 
   // User status tabs — computed from translations
   const USER_STATUS_TABS: { key: UserStatus; label: string }[] = [
@@ -494,9 +500,12 @@ export default function SupervisorPage() {
   ]
 
   useEffect(() => {
+    setCurrentUserId(null)
     if (!isLoggedIn) return
-    usersApi.getMeOptional().then((res) => setCurrentUserId(res.data.id)).catch(() => {})
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    let active = true
+    usersApi.getMeOptional().then((res) => { if (active) setCurrentUserId(res.data.id) }).catch(() => {})
+    return () => { active = false }
+  }, [isLoggedIn])
 
   const refreshComments = useCallback(async () => {
     if (!id) return
@@ -505,26 +514,34 @@ export default function SupervisorPage() {
     setCommentsTotal(res.data.total)
   }, [id])
 
-  // Re-fetch analytics when user_status filter changes (but not on initial load)
   useEffect(() => {
-    if (!id || loading) return
+    setAnalytics(null)
+    if (!id || !isLoggedIn) return
+    let active = true
     setAnalyticsLoading(true)
     analyticsApi.getSupervisor(id, { user_status: analyticsUserStatus })
-      .then((res) => setAnalytics(res.data))
+      .then((res) => { if (active) setAnalytics(res.data) })
       .catch(() => {})
-      .finally(() => setAnalyticsLoading(false))
-  }, [analyticsUserStatus, id]) // eslint-disable-line react-hooks/exhaustive-deps
+      .finally(() => { if (active) setAnalyticsLoading(false) })
+    return () => { active = false }
+  }, [analyticsUserStatus, id, isLoggedIn, reviewRevision])
 
   useEffect(() => {
     if (!id) return
+    let active = true
+    setLoading(true)
+    setSupervisor(null)
+    setRatings([])
+    setRatingsTotal(0)
+    setComments([])
+    setCommentsTotal(0)
     Promise.allSettled([
       supervisorsApi.get(id),
-      analyticsApi.getSupervisor(id, { user_status: analyticsUserStatus }),
       ratingsApi.getBySupervisor(id, { page_size: 20 }),
       commentsApi.getBySupervisor(id, { page_size: 20 }),
-    ]).then(([supResult, analyticsResult, ratingsResult, commentsResult]) => {
+    ]).then(([supResult, ratingsResult, commentsResult]) => {
+      if (!active) return
       if (supResult.status === 'fulfilled') setSupervisor(supResult.value.data)
-      if (analyticsResult.status === 'fulfilled') setAnalytics(analyticsResult.value.data)
       if (ratingsResult.status === 'fulfilled') {
         setRatings(ratingsResult.value.data.items)
         setRatingsTotal(ratingsResult.value.data.total)
@@ -533,8 +550,9 @@ export default function SupervisorPage() {
         setComments(commentsResult.value.data.items)
         setCommentsTotal(commentsResult.value.data.total)
       }
-    }).finally(() => setLoading(false))
-  }, [id])
+    }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [id, isLoggedIn])
 
   // Build unified chronological feed: match ratings+comments by user_id
   const feedItems = useMemo((): FeedItem[] => {
@@ -544,7 +562,9 @@ export default function SupervisorPage() {
     // Map author id → comment for fast lookup
     const commentByUserId = new Map<string, Comment>()
     topLevel.forEach((c) => {
-      if (c.author?.id) commentByUserId.set(c.author.id, c)
+      if (!c.is_anonymous && c.author?.id && c.author.id !== MASKED_USER_ID) {
+        commentByUserId.set(c.author.id, c)
+      }
     })
 
     const matchedCommentIds = new Set<string>()
@@ -623,12 +643,13 @@ export default function SupervisorPage() {
 
   async function handlePopupSubmit(skipScores: boolean) {
     if (!id) return
+    if (!skipScores && popupIncomeRef.current && !popupIncomeRef.current.reportValidity()) return
     setPopupSubmitting(true)
     setPopupError(null)
     try {
       if (!skipScores && popupOverallScore != null) {
         try {
-          await ratingsApi.create({
+          const { data: rating } = await ratingsApi.create({
             supervisor_id: id,
             overall_score: popupOverallScore,
             score_academic: popupSubScores.academic ?? undefined,
@@ -637,27 +658,27 @@ export default function SupervisorPage() {
             score_stipend: popupSubScores.stipend ?? undefined,
             score_resources: popupSubScores.resources ?? undefined,
             score_ethics: popupSubScores.ethics ?? undefined,
-            first_year_income: popupFirstYearIncome !== '' ? parseInt(popupFirstYearIncome, 10) : undefined,
+            first_year_income: popupFirstYearIncome !== '' ? Number(popupFirstYearIncome) : undefined,
           })
-          // Refresh ratings list after new rating
-          const ratingsRes = await ratingsApi.getBySupervisor(id, { page_size: 20 })
-          setRatings(ratingsRes.data.items)
-          setRatingsTotal(ratingsRes.data.total)
+          setRatings(items => [rating, ...items].slice(0, 20))
+          setRatingsTotal(total => total + 1)
         } catch (e: unknown) {
           const axiosErr = e as { response?: { status?: number } }
           if (axiosErr.response?.status !== 409) throw e
           // 409 = already rated this supervisor — proceed with comment only
         }
       }
-      await commentsApi.create({ supervisor_id: id, content: commentText.trim(), is_anonymous: commentAnonymous })
+      const { data: comment } = await commentsApi.create({ supervisor_id: id, content: commentText.trim(), is_anonymous: commentAnonymous })
+      setComments(items => [comment, ...items].slice(0, 20))
+      setCommentsTotal(total => total + 1)
+      setReviewRevision(revision => revision + 1)
       setCommentText('')
       setCommentAnonymous(false)
       setCommentTosAgreed(false)
       setShowScorePopup(false)
-      await refreshComments()
     } catch (e: unknown) {
       const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setPopupError(detail || t.supervisor.error_post)
+      setPopupError(typeof detail === 'string' ? detail : t.supervisor.error_post)
     } finally {
       setPopupSubmitting(false)
     }
@@ -745,12 +766,12 @@ export default function SupervisorPage() {
             {supervisor.title && (
               <p className="text-sm text-gray-400 mt-1">{supervisor.title}</p>
             )}
-            <Link
-              to={`/school/${supervisor.school_code}/analytics`}
+            {isLoggedIn && supervisor.school_code && <Link
+              to={`/school/${encodeURIComponent(supervisor.school_code)}/analytics`}
               className="mt-3 inline-flex items-center gap-1 text-xs text-teal-600 hover:text-teal-800 transition-colors"
             >
               {t.supervisor.view_school_analytics}
-            </Link>
+            </Link>}
           </>
         ) : (
           <h1 className="text-xl text-red-500">{t.supervisor.not_found}</h1>
@@ -1171,6 +1192,11 @@ export default function SupervisorPage() {
               <span className="text-sm text-gray-500">¥</span>
               <input
                 type="number"
+                ref={popupIncomeRef}
+                min={0}
+                max={2147483647}
+                step={1}
+                aria-label={t.supervisor.first_year_income_label}
                 value={popupFirstYearIncome}
                 onChange={(e) => setPopupFirstYearIncome(e.target.value)}
                 placeholder={t.supervisor.income_placeholder}
@@ -1178,6 +1204,7 @@ export default function SupervisorPage() {
               />
               <span className="text-sm text-gray-400">{t.supervisor.income_unit}</span>
             </div>
+            <p className="mt-1 text-xs text-gray-500">{t.rate.income_note}</p>
           </div>
 
           {popupError && (

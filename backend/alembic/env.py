@@ -36,9 +36,11 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     connectable = create_engine(database_url, poolclass=pool.NullPool)
-    with connectable.connect() as connection:
+    # SET starts an implicit SQLAlchemy transaction. Own that transaction so
+    # the migrations and their version record are committed together.
+    with connectable.begin() as connection:
         # Ensure search_path is set (needed for Neon)
-        connection.execute(text("SET search_path TO public"))
+        connection.execute(text("SET LOCAL search_path TO public"))
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()

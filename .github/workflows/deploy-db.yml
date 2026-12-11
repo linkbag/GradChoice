@@ -37,9 +37,22 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
-          echo "Dropping existing objects..."
-          psql "${DATABASE_URL}" -c "
-            DO \$\$ DECLARE r RECORD;
+          set -euo pipefail
+          archive=data/seed_dump.sql.gz
+          if [[ ! -s "$archive" ]]; then
+            echo "::error::The private seed archive is missing or empty."
+            exit 1
+          fi
+          dump=$(mktemp)
+          trap 'rm -f "$dump"' EXIT
+          gzip -dc "$archive" > "$dump"
+          test -s "$dump"
+
+          # All changes and the final table checks share one transaction.
+          psql -X "$DATABASE_URL" --single-transaction --set ON_ERROR_STOP=1 \
+            -f - -f "$dump" \
+            -c "SELECT 'supervisors' AS tbl, count(*) FROM public.supervisors UNION ALL SELECT 'comments', count(*) FROM public.comments UNION ALL SELECT 'ratings', count(*) FROM public.ratings" <<'SQL'
+            DO $$ DECLARE r RECORD;
             BEGIN
               FOR r IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public') LOOP
                 EXECUTE 'DROP TABLE IF EXISTS public.' || quote_ident(r.tablename) || ' CASCADE';
@@ -47,20 +60,9 @@ jobs:
               FOR r IN (SELECT typname FROM pg_type t JOIN pg_namespace n ON t.typnamespace = n.oid WHERE n.nspname = 'public' AND t.typtype = 'e') LOOP
                 EXECUTE 'DROP TYPE IF EXISTS public.' || quote_ident(r.typname) || ' CASCADE';
               END LOOP;
-            END \$\$;
-          "
-
-          echo "Loading full dump (schema + data)..."
-          gunzip -c data/seed_dump.sql.gz | psql "${DATABASE_URL}" --set ON_ERROR_STOP=off 2>&1 | tail -20
-
-          echo ""
-          echo "Verifying..."
-          psql "${DATABASE_URL}" -c "SELECT 'supervisors' as tbl, count(*) as rows FROM public.supervisors UNION ALL SELECT 'comments', count(*) FROM public.comments UNION ALL SELECT 'ratings', count(*) FROM public.ratings;"
+            END $$;
+          SQL
           echo "✅ Full seed complete"
-
-      - name: Install PostgreSQL client
-        if: ${{ inputs.mode == 'migrate' }}
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
       - name: Migrate only (Alembic)
         if: ${{ inputs.mode == 'migrate' }}

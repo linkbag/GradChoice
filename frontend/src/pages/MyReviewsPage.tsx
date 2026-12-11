@@ -1,3 +1,4 @@
+import { getAccessToken } from '@/services/accessToken'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usersApi, ratingsApi, commentsApi } from '@/services/api'
@@ -410,7 +411,7 @@ export default function MyReviewsPage() {
   const PAGE_SIZE = 20
 
   useEffect(() => {
-    const token = localStorage.getItem('access_token')
+    const token = getAccessToken()
     if (!token) {
       navigate('/login')
     }

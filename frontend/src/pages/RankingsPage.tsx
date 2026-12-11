@@ -1,3 +1,4 @@
+import { useLoggedIn } from '@/services/accessToken'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { analyticsApi, supervisorsApi } from '@/services/api'
@@ -13,7 +14,7 @@ const FREE_ROWS = 5
 
 export default function RankingsPage() {
   const { t } = useI18n()
-  const isLoggedIn = !!localStorage.getItem('access_token')
+  const isLoggedIn = useLoggedIn()
 
   // Dimension tabs — computed from translations so they respond to locale changes
   const DIMENSION_TABS: { key: Dimension; label: string }[] = [
@@ -67,7 +68,7 @@ export default function RankingsPage() {
       setDepartmentOptions([])
       return
     }
-    supervisorsApi.getDepartments(schoolCode)
+    supervisorsApi.getDepartments({ school_code: schoolCode })
       .then((res) => setDepartmentOptions(res.data.map((d: { department: string }) => d.department)))
       .catch(() => setDepartmentOptions([]))
   }, [schoolCode])

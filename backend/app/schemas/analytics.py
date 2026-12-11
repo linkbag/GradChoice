@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Optional
 from pydantic import BaseModel
 
@@ -83,6 +84,13 @@ class RankingsResponse(BaseModel):
     total: int = 0
     page: int = 1
     page_size: int = 20
+
+
+class HomeCounts(BaseModel):
+    total_supervisors: int
+    total_ratings: int
+    total_schools: int
+    as_of: datetime
 
 
 class OverviewStats(BaseModel):

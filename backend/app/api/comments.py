@@ -1,5 +1,4 @@
 import logging
-import traceback
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func
@@ -60,7 +59,7 @@ def _build_response(comment: Comment, user_id: uuid.UUID | None, db: Session, in
     # across the whole reply tree, causing N+1 queries and DetachedInstanceError in NullPool.
     return CommentResponse(
         id=comment.id,
-        user_id=comment.user_id,
+        user_id=uuid.UUID(int=0) if comment.is_anonymous else comment.user_id,
         supervisor_id=comment.supervisor_id,
         parent_comment_id=comment.parent_comment_id,
         content=comment.content,
@@ -95,7 +94,7 @@ def create_comment(
             raise HTTPException(status_code=404, detail="导师不存在")
         if comment_in.parent_comment_id:
             parent = db.query(Comment).filter(Comment.id == comment_in.parent_comment_id).first()
-            if not parent:
+            if not parent or parent.is_deleted or parent.supervisor_id != sup.id:
                 raise HTTPException(status_code=404, detail="父评论不存在")
 
         comment = Comment(
@@ -116,8 +115,8 @@ def create_comment(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("create_comment error:\n%s", traceback.format_exc())
-        raise HTTPException(status_code=500, detail=f"评论创建失败: {type(e).__name__}: {e}")
+        logger.exception("create_comment failed")
+        raise HTTPException(status_code=500, detail="评论创建失败") from e
 
 
 @router.get("/supervisor/{supervisor_id}", response_model=CommentListResponse)
@@ -160,8 +159,8 @@ def get_supervisor_comments(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("get_supervisor_comments error:\n%s", traceback.format_exc())
-        raise HTTPException(status_code=500, detail=f"评论加载失败: {type(e).__name__}: {e}")
+        logger.exception("get_supervisor_comments failed")
+        raise HTTPException(status_code=500, detail="评论加载失败") from e
 
 
 @router.get("/{comment_id}", response_model=CommentResponse)
@@ -185,8 +184,8 @@ def get_comment(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("get_comment error:\n%s", traceback.format_exc())
-        raise HTTPException(status_code=500, detail=f"评论加载失败: {type(e).__name__}: {e}")
+        logger.exception("get_comment failed")
+        raise HTTPException(status_code=500, detail="评论加载失败") from e
 
 
 @router.put("/{comment_id}", response_model=CommentResponse)

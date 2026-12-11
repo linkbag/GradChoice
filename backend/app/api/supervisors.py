@@ -157,16 +157,17 @@ def list_school_names(response: Response, db: Session = Depends(get_db)):
 def list_departments(
     response: Response,
     school_code: Optional[str] = None,
+    school_name: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
     """获取某院校的院系列表（去重，用于前端筛选下拉）"""
     set_public_cache(response, 3600)  # 1h: departments rarely added
-    if not school_code:
+    if not school_code and not school_name:
         return []
     rows = (
         db.query(Supervisor.department)
         .filter(
-            Supervisor.school_code == school_code,
+            Supervisor.school_name == school_name if school_name else Supervisor.school_code == school_code,
             Supervisor.department.isnot(None),
             Supervisor.department != "",
         )

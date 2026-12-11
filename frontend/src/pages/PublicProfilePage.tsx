@@ -1,3 +1,4 @@
+import { useLoggedIn } from '@/services/accessToken'
 import { useEffect, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { usersApi, chatsApi } from '@/services/api'
@@ -21,7 +22,7 @@ export default function PublicProfilePage() {
   const [msgSending, setMsgSending] = useState(false)
   const [msgError, setMsgError] = useState<string | null>(null)
 
-  const isLoggedIn = !!localStorage.getItem('access_token')
+  const isLoggedIn = useLoggedIn()
 
   async function handleSendMessage() {
     if (!msgText.trim() || !userId) return

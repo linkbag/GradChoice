@@ -1,3 +1,4 @@
+import { getAccessToken } from '@/services/accessToken'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { supervisorsApi, ratingsApi } from '@/services/api'
@@ -88,7 +89,7 @@ export default function RatePage() {
 
   // Auth guard
   useEffect(() => {
-    if (!localStorage.getItem('access_token')) {
+    if (!getAccessToken()) {
       navigate('/login', { replace: true })
     }
   }, [navigate])
@@ -119,14 +120,14 @@ export default function RatePage() {
         score_stipend: subScores.stipend ?? undefined,
         score_resources: subScores.resources ?? undefined,
         score_ethics: subScores.ethics ?? undefined,
-        first_year_income: firstYearIncome !== '' ? parseInt(firstYearIncome, 10) : undefined,
+        first_year_income: firstYearIncome !== '' ? Number(firstYearIncome) : undefined,
       })
       navigate(`/supervisor/${id}`, { replace: true })
     } catch (err: unknown) {
       const axiosErr = err as { response?: { status?: number; data?: { detail?: string } } }
       if (axiosErr.response?.status === 409) {
         setError(t.rate.already_rated)
-      } else if (axiosErr.response?.data?.detail) {
+      } else if (typeof axiosErr.response?.data?.detail === 'string') {
         setError(axiosErr.response.data.detail)
       } else {
         setError(t.errors.network)
@@ -202,6 +203,8 @@ export default function RatePage() {
               <input
                 type="number"
                 min={0}
+                max={2147483647}
+                step={1}
                 value={firstYearIncome}
                 onChange={(e) => setFirstYearIncome(e.target.value)}
                 placeholder={t.rate.income_placeholder}
