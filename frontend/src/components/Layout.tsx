@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { setAccessToken, useLoggedIn } from '@/services/accessToken'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useI18n } from '@/i18n'
 import { chatsApi } from '@/services/api'
+import RouteErrorBoundary from './RouteErrorBoundary'
 
 export default function Layout() {
   const navigate = useNavigate()
   const location = useLocation()
   const { t, locale, setLocale } = useI18n()
-  const isLoggedIn = !!localStorage.getItem('access_token')
+  const isLoggedIn = useLoggedIn()
   const [unreadCount, setUnreadCount] = useState(0)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -57,7 +59,7 @@ export default function Layout() {
   }, [location.pathname])
 
   const handleLogout = () => {
-    localStorage.removeItem('access_token')
+    setAccessToken(null)
     setMobileMenuOpen(false)
     navigate('/login')
   }
@@ -273,7 +275,16 @@ export default function Layout() {
 
       {/* Main content */}
       <main className="flex-1">
-        <Outlet />
+        <RouteErrorBoundary key={location.pathname} fallback={
+          <p role="alert" className="py-12 text-center text-gray-600">
+            {t.errors.page_load}{' '}
+            <button className="text-brand-700 underline" onClick={() => window.location.reload()}>{t.errors.reload}</button>
+          </p>
+        }>
+          <Suspense fallback={<p role="status" className="py-12 text-center text-gray-600">{t.search.loading}</p>}>
+            <Outlet />
+          </Suspense>
+        </RouteErrorBoundary>
       </main>
 
       {/* Footer */}

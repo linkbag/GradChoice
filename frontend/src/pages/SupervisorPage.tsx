@@ -1,3 +1,4 @@
+import { useLoggedIn } from '@/services/accessToken'
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useI18n } from '@/i18n'
@@ -469,7 +470,7 @@ export default function SupervisorPage() {
   const [editDone, setEditDone] = useState(false)
   const [editRefreshKey, setEditRefreshKey] = useState(0)
 
-  const isLoggedIn = !!localStorage.getItem('access_token')
+  const isLoggedIn = useLoggedIn()
   const [currentUserId, setCurrentUserId] = useState<string | null>(null)
 
   // Ref for scrolling to comment form
@@ -494,9 +495,12 @@ export default function SupervisorPage() {
   ]
 
   useEffect(() => {
+    setCurrentUserId(null)
     if (!isLoggedIn) return
-    usersApi.getMeOptional().then((res) => setCurrentUserId(res.data.id)).catch(() => {})
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    let active = true
+    usersApi.getMeOptional().then((res) => { if (active) setCurrentUserId(res.data.id) }).catch(() => {})
+    return () => { active = false }
+  }, [isLoggedIn])
 
   const refreshComments = useCallback(async () => {
     if (!id) return
@@ -505,26 +509,34 @@ export default function SupervisorPage() {
     setCommentsTotal(res.data.total)
   }, [id])
 
-  // Re-fetch analytics when user_status filter changes (but not on initial load)
   useEffect(() => {
-    if (!id || loading) return
+    setAnalytics(null)
+    if (!id || !isLoggedIn) return
+    let active = true
     setAnalyticsLoading(true)
     analyticsApi.getSupervisor(id, { user_status: analyticsUserStatus })
-      .then((res) => setAnalytics(res.data))
+      .then((res) => { if (active) setAnalytics(res.data) })
       .catch(() => {})
-      .finally(() => setAnalyticsLoading(false))
-  }, [analyticsUserStatus, id]) // eslint-disable-line react-hooks/exhaustive-deps
+      .finally(() => { if (active) setAnalyticsLoading(false) })
+    return () => { active = false }
+  }, [analyticsUserStatus, id, isLoggedIn])
 
   useEffect(() => {
     if (!id) return
+    let active = true
+    setLoading(true)
+    setSupervisor(null)
+    setRatings([])
+    setRatingsTotal(0)
+    setComments([])
+    setCommentsTotal(0)
     Promise.allSettled([
       supervisorsApi.get(id),
-      analyticsApi.getSupervisor(id, { user_status: analyticsUserStatus }),
       ratingsApi.getBySupervisor(id, { page_size: 20 }),
       commentsApi.getBySupervisor(id, { page_size: 20 }),
-    ]).then(([supResult, analyticsResult, ratingsResult, commentsResult]) => {
+    ]).then(([supResult, ratingsResult, commentsResult]) => {
+      if (!active) return
       if (supResult.status === 'fulfilled') setSupervisor(supResult.value.data)
-      if (analyticsResult.status === 'fulfilled') setAnalytics(analyticsResult.value.data)
       if (ratingsResult.status === 'fulfilled') {
         setRatings(ratingsResult.value.data.items)
         setRatingsTotal(ratingsResult.value.data.total)
@@ -533,8 +545,9 @@ export default function SupervisorPage() {
         setComments(commentsResult.value.data.items)
         setCommentsTotal(commentsResult.value.data.total)
       }
-    }).finally(() => setLoading(false))
-  }, [id])
+    }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [id, isLoggedIn])
 
   // Build unified chronological feed: match ratings+comments by user_id
   const feedItems = useMemo((): FeedItem[] => {
@@ -745,12 +758,12 @@ export default function SupervisorPage() {
             {supervisor.title && (
               <p className="text-sm text-gray-400 mt-1">{supervisor.title}</p>
             )}
-            <Link
-              to={`/school/${supervisor.school_code}/analytics`}
+            {isLoggedIn && supervisor.school_code && <Link
+              to={`/school/${encodeURIComponent(supervisor.school_code)}/analytics`}
               className="mt-3 inline-flex items-center gap-1 text-xs text-teal-600 hover:text-teal-800 transition-colors"
             >
               {t.supervisor.view_school_analytics}
-            </Link>
+            </Link>}
           </>
         ) : (
           <h1 className="text-xl text-red-500">{t.supervisor.not_found}</h1>

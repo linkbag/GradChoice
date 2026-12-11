@@ -1,3 +1,4 @@
+import { useLoggedIn } from '@/services/accessToken'
 import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import AutocompleteInput from '@/components/AutocompleteInput'
@@ -10,10 +11,9 @@ const TITLE_CANONICAL_VALUES = ['教授', '副教授', '讲师', '助理教授',
 export default function AddSupervisorPage() {
   const navigate = useNavigate()
   const { t } = useI18n()
-  const isLoggedIn = !!localStorage.getItem('access_token')
+  const isLoggedIn = useLoggedIn()
 
   const [schoolNames, setSchoolNames] = useState<string[]>([])
-  const [schoolCodeMap, setSchoolCodeMap] = useState<Record<string, string>>({})
   const [departmentOptions, setDepartmentOptions] = useState<string[]>([])
   const [tosAgreed, setTosAgreed] = useState(false)
   const [form, setForm] = useState({
@@ -28,29 +28,23 @@ export default function AddSupervisorPage() {
 
   useEffect(() => {
     supervisorsApi.getSchoolNames().then((res) => {
-      setSchoolNames(res.data.map((s) => s.school_name))
-      const map: Record<string, string> = {}
-      res.data.forEach((s) => { map[s.school_name] = s.school_code })
-      setSchoolCodeMap(map)
-    })
+      setSchoolNames([...new Set(res.data.map((s) => s.school_name))])
+    }).catch(() => {}) // Free-text entry remains available.
   }, [])
 
   // Cascade: fetch departments when school changes, reset department field
   useEffect(() => {
-    setForm((prev) => ({ ...prev, department: '' }))
-    const code = schoolCodeMap[form.school_name]
-    if (!form.school_name || !code) {
-      setDepartmentOptions([])
-      return
-    }
-    supervisorsApi.getDepartments(code)
-      .then((res) => setDepartmentOptions(res.data.map((d) => d.department)))
-      .catch(() => setDepartmentOptions([]))
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.school_name, schoolCodeMap])
+    setDepartmentOptions([])
+    if (!form.school_name || !schoolNames.includes(form.school_name)) return
+    let active = true
+    supervisorsApi.getDepartments({ school_name: form.school_name })
+      .then((res) => { if (active) setDepartmentOptions(res.data.map((d) => d.department)) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [form.school_name, schoolNames])
 
   function handleChange(field: string, value: string) {
-    setForm((prev) => ({ ...prev, [field]: value }))
+    setForm((prev) => ({ ...prev, ...(field === 'school_name' ? { department: '' } : {}), [field]: value }))
     setError(null)
   }
 

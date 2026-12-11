@@ -35,7 +35,7 @@ from starlette.requests import Request  # noqa: E402
 from app.api import auth as auth_module  # noqa: E402
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.middleware.rate_limit import get_real_ip, limiter  # noqa: E402
+from app.middleware.rate_limit import EDGE_TOKEN, get_real_ip, limiter  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.models.verification_code import VerificationCode, VerificationPurpose  # noqa: E402
 from app.utils import email as email_module  # noqa: E402
@@ -118,7 +118,7 @@ def _rows(email: str):
         db.close()
 
 
-def _register(email: str):
+def _register(email: str, **extra):
     return client.post(
         REGISTER_URL,
         json={
@@ -126,6 +126,7 @@ def _register(email: str):
             "password": "password123",
             "display_name": "tester",
             "tos_agreed": True,
+            **extra,
         },
     )
 
@@ -160,8 +161,9 @@ def test_rejected_send_returns_error_and_never_auto_verifies(ses_rejected):
 
     # ...and it must not leave the address pre-verified for registration.
     reg = _register(email)
-    assert reg.status_code == 201, reg.text
-    assert reg.json()["is_email_verified"] is False
+    assert reg.status_code == 400, reg.text
+    with SessionLocal() as db:
+        assert db.query(User).filter_by(email=email).first() is None
 
 
 def test_resend_within_cooldown_is_rejected(ses_ok):
@@ -245,6 +247,45 @@ def test_full_signup_flow_marks_email_verified(ses_ok):
     assert reg.json()["is_email_verified"] is True
 
 
+def test_signup_receipt_works_without_cookie_and_preserves_school_status(ses_ok):
+    email = "student@college.edu"
+    assert _send(email).status_code == 200
+    receipt = client.post(VERIFY_URL, json={"email": email, "code": _rows(email)[0].code})
+    assert receipt.status_code == 200
+    client.cookies.clear()
+    assert _register(email).status_code == 400
+    registered = _register(email, signup_proof=receipt.json()["signup_proof"])
+    assert registered.status_code == 201
+    assert registered.json()["is_student_verified"] is True
+    session = {"Authorization": "Bearer " + registered.json()["access_token"]}
+    assert client.get("/users/me", headers=session).json()["email"] == email
+
+
+def test_failed_resend_preserves_last_delivered_code(ses_ok, monkeypatch):
+    email = "retry@example.com"
+    assert _send(email).status_code == 200
+    first = _rows(email)[0]
+    with SessionLocal() as db:
+        db.get(VerificationCode, first.id).created_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+        db.commit()
+    monkeypatch.setattr(email_module, "send_verification_email", lambda *args, **kwargs: False)
+    assert _send(email).status_code == 502
+    assert client.post(VERIFY_URL, json={"email": email, "code": first.code}).status_code == 200
+
+
+def test_older_signed_sessions_still_authenticate():
+    from uuid import uuid4
+    import jwt
+    from app.config import settings
+    from app.utils.auth import token_subject
+
+    user_id = uuid4()
+    claims = {"sub": str(user_id), "exp": datetime.now(timezone.utc) + timedelta(minutes=10)}
+    old_session = jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+    assert token_subject(old_session, "access") == user_id
+    assert token_subject(old_session, "verify-email") is None
+
+
 def test_code_is_never_written_to_logs(ses_ok, caplog):
     email = "logging@example.com"
     with caplog.at_level("INFO"):
@@ -273,7 +314,8 @@ def _request(headers: dict, peer=("203.0.113.9", 443)) -> Request:
 
 
 def test_trusted_edge_header_wins():
-    assert get_real_ip(_request({"x-gc-client-ip": "1.2.3.4", "x-forwarded-for": "9.9.9.9"})) == "1.2.3.4"
+    headers = {"x-gc-client-ip": "192.0.2.7", "x-gc-edge-token": EDGE_TOKEN.decode()}
+    assert get_real_ip(_request(headers)) == "192.0.2.7"
 
 
 def test_connection_peer_beats_forwarded_for():
@@ -281,9 +323,9 @@ def test_connection_peer_beats_forwarded_for():
     assert get_real_ip(_request({"x-forwarded-for": "9.9.9.9, 10.0.0.7"})) == "203.0.113.9"
 
 
-def test_forwarded_for_is_the_last_resort():
+def test_missing_peer_uses_the_same_fallback_as_slowapi():
     request = _request({"x-forwarded-for": "9.9.9.9, 10.0.0.7"}, peer=None)
-    assert get_real_ip(request) == "10.0.0.7"
+    assert get_real_ip(request) == get_real_ip(_request({}, peer=None))
 
 
 def test_rotating_forwarded_for_cannot_evade_the_limit(ses_ok):

@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from 'react'
+import { useLoggedIn } from '@/services/accessToken'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { useI18n } from '@/i18n'
 import { supervisorsApi } from '@/services/api'
@@ -42,7 +43,7 @@ function SupervisorCard({ s }: { s: SupervisorSearchResult }) {
 
 export default function SearchPage() {
   const { t } = useI18n()
-  const isLoggedIn = !!localStorage.getItem('access_token')
+  const isLoggedIn = useLoggedIn()
 
   const [query, setQuery] = useState('')
   const [activeQuery, setActiveQuery] = useState('') // last submitted search term
@@ -58,14 +59,12 @@ export default function SearchPage() {
   const [provinceOptions, setProvinceOptions] = useState<string[]>([])
   const [schoolOptions, setSchoolOptions] = useState<string[]>([])
   const [departmentOptions, setDepartmentOptions] = useState<string[]>([])
-  const [schoolCodeMap, setSchoolCodeMap] = useState<Record<string, string>>({})
 
   // Teaser state for non-logged-in users
   const [teaserResults, setTeaserResults] = useState<SupervisorSearchResult[]>([])
   const [teaserLoading, setTeaserLoading] = useState(false)
 
-  // Skip filter-change effect on first render (initial load uses mount effect)
-  const isFirstRender = useRef(true)
+  const latestRequest = useRef<symbol | null>(null)
 
   useEffect(() => {
     if (!isLoggedIn) return
@@ -74,36 +73,31 @@ export default function SearchPage() {
       supervisorsApi.getSchoolNames(),
     ]).then(([provRes, schoolRes]) => {
       setProvinceOptions(provRes.data.map((p: ProvinceListItem) => p.province))
-      setSchoolOptions(schoolRes.data.map((s: { school_name: string }) => s.school_name))
-      const map: Record<string, string> = {}
-      schoolRes.data.forEach((s: { school_name: string; school_code: string }) => {
-        map[s.school_name] = s.school_code
-      })
-      setSchoolCodeMap(map)
+      setSchoolOptions([...new Set(schoolRes.data.map(s => s.school_name))])
     }).catch(() => {})
-  }, [])
+  }, [isLoggedIn])
 
   // When school changes: fetch departments for that school, reset department
   useEffect(() => {
-    setDepartment('')
-    const code = schoolCodeMap[schoolName]
-    if (!schoolName || !code) {
-      setDepartmentOptions([])
-      return
-    }
-    supervisorsApi.getDepartments(code)
-      .then((res) => setDepartmentOptions(res.data.map((d) => d.department)))
-      .catch(() => setDepartmentOptions([]))
-  }, [schoolName, schoolCodeMap])
+    setDepartmentOptions([])
+    if (!schoolName) return
+    let active = true
+    supervisorsApi.getDepartments({ school_name: schoolName })
+      .then((res) => { if (active) setDepartmentOptions(res.data.map((d) => d.department)) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [schoolName])
 
-  async function fetchData(
+  const fetchData = useCallback(async (
     pageNum: number,
     append: boolean,
     q: string,
     prov: string,
     school: string,
     dept: string,
-  ) {
+  ) => {
+    const request = Symbol()
+    latestRequest.current = request
     if (append) setLoadingMore(true)
     else setLoading(true)
     try {
@@ -125,6 +119,7 @@ export default function SearchPage() {
           page_size: PAGE_SIZE,
         })
       }
+      if (request !== latestRequest.current) return
       if (append) {
         setResults((prev) => [...prev, ...res.data.items])
       } else {
@@ -133,22 +128,24 @@ export default function SearchPage() {
       setTotal(res.data.total)
       setPage(pageNum)
     } catch {
-      if (!append) {
+      if (request === latestRequest.current && !append) {
         setResults([])
         setTotal(0)
       }
     } finally {
-      setLoading(false)
-      setLoadingMore(false)
+      if (request === latestRequest.current) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
     }
-  }
+  }, [])
 
   // Initial load — show all supervisors (browse mode)
   useEffect(() => {
     if (!isLoggedIn) return
-    fetchData(1, false, '', '', '', '')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    fetchData(1, false, activeQuery, province, schoolName, department)
+    return () => { latestRequest.current = null }
+  }, [isLoggedIn, activeQuery, province, schoolName, department, fetchData])
 
   // Fetch teaser results for non-logged-in users
   useEffect(() => {
@@ -158,23 +155,14 @@ export default function SearchPage() {
       .then((res) => setTeaserResults(res.data.items))
       .catch(() => {})
       .finally(() => setTeaserLoading(false))
-  }, [])
-
-  // Auto-reload when province, school, or department filter changes (skip first render)
-  useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false
-      return
-    }
-    fetchData(1, false, activeQuery, province, schoolName, department)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [province, schoolName, department])
+  }, [isLoggedIn])
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault()
     const q = query.trim()
-    setActiveQuery(q)
-    fetchData(1, false, q, province, schoolName, department)
+    if (!isLoggedIn) return
+    if (q === activeQuery) fetchData(1, false, q, province, schoolName, department)
+    else setActiveQuery(q)
   }
 
   function handleLoadMore() {
@@ -217,7 +205,7 @@ export default function SearchPage() {
         <AutocompleteInput
           options={schoolOptions}
           value={schoolName}
-          onChange={setSchoolName}
+          onChange={(name) => { setSchoolName(name); setDepartment('') }}
           placeholder={t.search.filter_school_placeholder}
           className="flex-1"
         />

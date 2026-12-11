@@ -36,6 +36,9 @@ export const en: Translations = {
     stat_supervisors: 'Supervisors',
     stat_ratings: 'Reviews',
     stat_schools: 'Institutions',
+    stat_as_of: (date: string) => `Counts as of ${date}`,
+    stat_unavailable: 'Couldn’t refresh the counts.',
+    stat_retry: 'Retry',
     attribution_title: 'Data Attribution',
     attribution_desc: 'Some historical review data on this site is sourced from the open-source community, including:',
     attribution_site1_name: 'RateMySupervisor',
@@ -283,6 +286,8 @@ export const en: Translations = {
     reset_password_success: 'Password reset successfully. Please log in with your new password.',
   },
   errors: {
+    page_load: 'This page couldn’t load.',
+    reload: 'Reload page',
     network: 'Network error, please try again later',
     unauthorized: 'Please log in first',
     not_found: 'Page not found',

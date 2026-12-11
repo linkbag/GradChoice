@@ -1,7 +1,7 @@
 import uuid
 import threading
 from typing import Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text, func
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,7 @@ from app.schemas.analytics import (
     SchoolAnalytics,
     RankingsResponse,
     OverviewStats,
+    HomeCounts,
     ScoreBreakdown,
     PercentileRankings,
     ScoreTrend,
@@ -519,6 +520,19 @@ def get_rankings(
     ]
 
     return RankingsResponse(items=items, total=total, page=page, page_size=page_size)
+
+
+def get_home_counts(db: Session) -> HomeCounts:
+    # Imported supervisors often have no school code. The search directory
+    # identifies these institutions by name, including schools with no ratings.
+    as_of = datetime.now(timezone.utc)
+    counts = db.execute(text("""
+        SELECT COUNT(*) AS total_supervisors,
+               COUNT(DISTINCT NULLIF(TRIM(school_name), '')) AS total_schools,
+               (SELECT COUNT(*) FROM ratings) AS total_ratings
+        FROM supervisors
+    """)).mappings().one()
+    return HomeCounts(**counts, as_of=as_of)
 
 
 def get_overview(db: Session) -> OverviewStats:

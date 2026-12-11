@@ -20,6 +20,7 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     password: str
     tos_agreed: bool = False
+    signup_proof: Optional[uuid.UUID] = None
 
 
 class UserUpdate(BaseModel):

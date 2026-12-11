@@ -24,13 +24,18 @@
  *   The TTL is honored by Cloudflare's edge cache (Workers Cache API).
  */
 
-const UPSTREAM = "https://pe360p9tga.execute-api.ap-southeast-1.amazonaws.com/prod";
+const DEFAULT_UPSTREAM = "https://pe360p9tga.execute-api.ap-southeast-1.amazonaws.com/prod";
 
 // Header the API keys its rate limits on. The API trusts this header, so this
 // function must pass the real client IP and never let the caller choose one —
 // otherwise a rotating X-Forwarded-For hands out a fresh bucket per request and
 // defeats every limit (verified against production before this was fixed).
 const CLIENT_IP_HEADER = "x-gc-client-ip";
+
+function varyByCredentials(response: Response) {
+  response.headers.append("Vary", "Authorization, Cookie");
+  return response;
+}
 
 // Headers Cloudflare adds that we don't want to forward upstream.
 const STRIPPED_REQUEST_HEADERS = [
@@ -46,19 +51,23 @@ const STRIPPED_REQUEST_HEADERS = [
 
 export const onRequest = async (context: {
   request: Request;
+  env: { GC_EDGE_TOKEN?: string; GC_API_ORIGIN?: string };
   waitUntil: (p: Promise<unknown>) => void;
 }): Promise<Response> => {
   const { request, waitUntil } = context;
   const url = new URL(request.url);
 
   // /api/foo?x=1  →  <UPSTREAM>/foo?x=1
-  const upstreamUrl =
-    UPSTREAM + url.pathname.replace(/^\/api/, "") + url.search;
+  const upstreamBase = (context.env.GC_API_ORIGIN || DEFAULT_UPSTREAM).replace(/\/$/, "");
+  const upstreamUrl = upstreamBase + url.pathname.replace(/^\/api/, "") + url.search;
 
   const isCacheableMethod =
     request.method === "GET" || request.method === "HEAD";
-  const isAuthed = request.headers.has("authorization");
-  const useEdgeCache = isCacheableMethod && !isAuthed;
+  // These requests depend on credentials, representation or client validators.
+  // Forward them as received instead of sharing a URL-only cache key.
+  const bypassHeaders = ["authorization", "cookie", "range", "origin", "if-none-match",
+    "if-modified-since", "if-match", "if-unmodified-since", "if-range"];
+  const useEdgeCache = isCacheableMethod && !bypassHeaders.some(h => request.headers.has(h));
 
   // @ts-expect-error — `caches` is a Cloudflare Workers global
   const cache: Cache = caches.default;
@@ -67,11 +76,11 @@ export const onRequest = async (context: {
   const cacheKey = new Request(url.toString(), { method: "GET" });
 
   if (useEdgeCache) {
-    const hit = await cache.match(cacheKey);
+    const hit = await cache.match(cacheKey).catch(() => undefined);
     if (hit) {
-      const resp = new Response(hit.body, hit);
+      const resp = new Response(request.method === "HEAD" ? null : hit.body, hit);
       resp.headers.set("x-edge-cache", "HIT");
-      return resp;
+      return varyByCredentials(resp);
     }
   }
 
@@ -83,8 +92,12 @@ export const onRequest = async (context: {
   // Cloudflare's cf-connecting-ip (which Cloudflare overwrites on inbound requests).
   upstreamHeaders.delete("x-forwarded-for");
   upstreamHeaders.delete(CLIENT_IP_HEADER);
+  upstreamHeaders.delete("x-gc-edge-token");
   const clientIp = request.headers.get("cf-connecting-ip");
-  if (clientIp) upstreamHeaders.set(CLIENT_IP_HEADER, clientIp);
+  if (clientIp && context.env.GC_EDGE_TOKEN) {
+    upstreamHeaders.set(CLIENT_IP_HEADER, clientIp);
+    upstreamHeaders.set("x-gc-edge-token", context.env.GC_EDGE_TOKEN);
+  }
 
   const upstreamReq = new Request(upstreamUrl, {
     method: request.method,
@@ -99,14 +112,22 @@ export const onRequest = async (context: {
   const upstream = await fetch(upstreamReq);
   const response = new Response(upstream.body, upstream);
   response.headers.set("x-edge-cache", useEdgeCache ? "MISS" : "BYPASS");
+  if (request.headers.has("authorization") || request.headers.has("cookie") || upstream.headers.has("set-cookie")) {
+    response.headers.set("cache-control", "private, no-store");
+  }
 
-  if (useEdgeCache && upstream.ok) {
-    const cc = upstream.headers.get("cache-control") ?? "";
-    if (/\bpublic\b/.test(cc) && /\bs-maxage=\d+/.test(cc)) {
+  if (useEdgeCache && request.method === "GET" && upstream.status === 200 && !upstream.headers.has("set-cookie")) {
+    const cc = (upstream.headers.get("cache-control") ?? "").toLowerCase().split(",").map(s => s.trim());
+    const vary = (upstream.headers.get("vary") ?? "").toLowerCase().split(",").map(s => s.trim());
+    if (cc.includes("public") && cc.some(s => /^s-maxage=[1-9]\d*$/.test(s)) &&
+      !cc.some(s => /^(?:private|no-store|no-cache)(?:=|$)/.test(s)) &&
+      vary.every(h => h === "" || h === "accept-encoding" || h === "origin")) {
       // Don't block the response; populate the edge cache asynchronously.
-      waitUntil(cache.put(cacheKey, response.clone()));
+      waitUntil(cache.put(cacheKey, response.clone()).catch(() => {
+        console.warn("Could not store public API response in the edge cache");
+      }));
     }
   }
 
-  return response;
+  return varyByCredentials(response);
 };

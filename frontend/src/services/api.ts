@@ -1,3 +1,4 @@
+import { getAccessToken, setAccessToken } from '@/services/accessToken'
 import axios from 'axios'
 import type {
   User,
@@ -48,7 +49,7 @@ const http = axios.create({
 
 // Attach JWT to every request
 http.interceptors.request.use((config) => {
-  const token = localStorage.getItem('access_token')
+  const token = getAccessToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -60,8 +61,10 @@ http.interceptors.response.use(
   (res) => res,
   (err) => {
     if (err.response?.status === 401) {
-      localStorage.removeItem('access_token')
-      if (!err.config?.skipAuthRedirect) {
+      const token = getAccessToken()
+      const sent = err.config?.headers?.Authorization
+      if (token && sent === `Bearer ${token}`) setAccessToken(null)
+      if (!err.config?.skipAuthRedirect && (!token || sent === `Bearer ${token}`)) {
         window.location.href = '/login'
       }
     }
@@ -73,8 +76,8 @@ http.interceptors.response.use(
 // Auth
 // ============================================================
 export const authApi = {
-  register: (email: string, password: string, display_name?: string, tos_agreed?: boolean) =>
-    http.post<RegisterResponse>('/auth/register', { email, password, display_name, tos_agreed }),
+  register: (email: string, password: string, display_name: string | undefined, tos_agreed: boolean, signup_proof: string) =>
+    http.post<RegisterResponse>('/auth/register', { email, password, display_name, tos_agreed, signup_proof: signup_proof || undefined }),
 
   login: (email: string, password: string) => {
     const form = new URLSearchParams()
@@ -90,7 +93,7 @@ export const authApi = {
     http.post<{ message: string }>('/auth/send-signup-verification', { email }),
 
   verifySignupCode: (email: string, code: string) =>
-    http.post<{ message: string }>('/auth/verify-signup-code', { email, code }),
+    http.post<{ message: string; signup_proof?: string }>('/auth/verify-signup-code', { email, code }),
 
   verifyEmail: (token: string) =>
     http.post('/auth/verify-email', null, { params: { token } }),
@@ -182,8 +185,8 @@ export const supervisorsApi = {
   getSchoolSupervisors: (school_code: string) =>
     http.get<SchoolSupervisorsResponse>(`/supervisors/school/${school_code}`),
 
-  getDepartments: (school_code: string) =>
-    http.get<{ department: string }[]>('/supervisors/departments', { params: { school_code } }),
+  getDepartments: (params: { school_name: string } | { school_code: string }) =>
+    http.get<{ department: string }[]>('/supervisors/departments', { params }),
 
   submit: (data: SupervisorSubmit) =>
     http.post<Supervisor>('/supervisors/submit', data),
@@ -323,7 +326,7 @@ export const chatsApi = {
     http.put(`/chats/${chatId}/read`),
 
   getUnreadCount: () =>
-    http.get<UnreadCountResponse>('/chats/unread-count'),
+    http.get<UnreadCountResponse>('/chats/unread-count', { skipAuthRedirect: true }),
 }
 
 // ============================================================

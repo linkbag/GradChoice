@@ -1,3 +1,4 @@
+import { setAccessToken } from '@/services/accessToken'
 import { useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { authApi } from '@/services/api'
@@ -19,7 +20,7 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const res = await authApi.login(email, password)
-      localStorage.setItem('access_token', res.data.access_token)
+      setAccessToken(res.data.access_token)
       navigate('/')
     } catch {
       setError(t.auth.error_login_failed)

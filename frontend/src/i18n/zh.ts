@@ -34,6 +34,9 @@ export const zh = {
     stat_supervisors: '收录导师',
     stat_ratings: '用户评价',
     stat_schools: '覆盖院校',
+    stat_as_of: (date: string) => `统计截至 ${date}`,
+    stat_unavailable: '暂时无法更新统计。',
+    stat_retry: '重试',
     attribution_title: '数据致谢',
     attribution_desc: '本站部分历史评价数据转载自开源社区，包括：',
     attribution_site1_name: '导师评价网',
@@ -281,6 +284,8 @@ export const zh = {
     reset_password_success: '密码重置成功，请使用新密码登录',
   },
   errors: {
+    page_load: '页面暂时无法加载。',
+    reload: '重新加载',
     network: '网络错误，请稍后重试',
     unauthorized: '请先登录',
     not_found: '页面不存在',

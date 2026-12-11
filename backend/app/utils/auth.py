@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from jose import JWTError, jwt
+import jwt
 from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.schemas.user import TokenData
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -30,8 +29,20 @@ def create_access_token(user_id: uuid.UUID, expires_delta: Optional[timedelta] =
     expire = datetime.now(timezone.utc) + (
         expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
-    payload = {"sub": str(user_id), "exp": expire}
+    payload = {"sub": str(user_id), "exp": expire, "purpose": "access"}
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+def token_subject(token: str, purpose: str) -> Optional[uuid.UUID]:
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM],
+                             options={"require": ["sub", "exp"]})
+        # Sessions issued before purpose was introduced remain valid as sessions.
+        if payload.get("purpose", "access") != purpose:
+            return None
+        return uuid.UUID(payload["sub"])
+    except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError):
+        return None
 
 
 def get_current_user(
@@ -45,16 +56,10 @@ def get_current_user(
         detail="无法验证凭据",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        user_id: str = payload.get("sub")
-        if user_id is None:
-            raise credentials_exception
-        token_data = TokenData(user_id=user_id)
-    except JWTError:
+    user_id = token_subject(token, "access")
+    if user_id is None:
         raise credentials_exception
-
-    user = db.query(User).filter(User.id == uuid.UUID(token_data.user_id)).first()
+    user = db.get(User, user_id)
     if user is None:
         raise credentials_exception
     return user
@@ -80,14 +85,8 @@ def get_optional_current_user(
 
     if not token:
         return None
-    try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        user_id: str = payload.get("sub")
-        if not user_id:
-            return None
-        return db.query(User).filter(User.id == uuid.UUID(user_id)).first()
-    except JWTError:
-        return None
+    user_id = token_subject(token, "access")
+    return db.get(User, user_id) if user_id else None
 
 
 # Alias: gc-comments uses get_optional_user; gc-ratings uses get_optional_current_user.

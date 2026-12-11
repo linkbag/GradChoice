@@ -6,7 +6,7 @@ Create Date: 2026-04-03
 """
 from alembic import op
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import ENUM, UUID
 
 revision = "0011"
 down_revision = "0010"
@@ -31,7 +31,7 @@ def upgrade() -> None:
         sa.Column("code", sa.String(6), nullable=False),
         sa.Column(
             "purpose",
-            sa.Enum("signup", "password_reset", name="verificationpurpose"),
+            ENUM("signup", "password_reset", name="verificationpurpose", create_type=False),
             nullable=False,
         ),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),

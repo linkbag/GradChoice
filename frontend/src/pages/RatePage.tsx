@@ -1,3 +1,4 @@
+import { getAccessToken } from '@/services/accessToken'
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { supervisorsApi, ratingsApi } from '@/services/api'
@@ -88,7 +89,7 @@ export default function RatePage() {
 
   // Auth guard
   useEffect(() => {
-    if (!localStorage.getItem('access_token')) {
+    if (!getAccessToken()) {
       navigate('/login', { replace: true })
     }
   }, [navigate])
