@@ -157,7 +157,7 @@ export const en: Translations = {
     submitting: 'Submitting…',
     // Comment form
     comment_placeholder: 'Consider sharing:\n1. Your relationship with the supervisor (e.g. a distinctive phrase or trait)\n2. Academic level\n3. Student mentoring\n4. Well-being (working hours, student-supervisor relationship)\n5. Research resources\n6. Stipend\n7. Academic ethics',
-    post_anonymous: 'Post anonymously',
+    post_anonymous: 'Post the comment anonymously. An optional rating appears under your display name.',
     tos_agree: 'I have read and agree to the',
     tos_link: 'Terms of Service & Disclaimer',
     privacy_note1: 'GradChoice respects and protects the privacy of all users. Personal information will not be disclosed to third parties without user consent or as required by law.',
@@ -393,7 +393,7 @@ export const en: Translations = {
     sub_scores_section: 'Sub-dimension Ratings (optional)',
     income_section: 'First-year Post-graduation Income (optional)',
     income_placeholder: 'Enter amount in CNY',
-    income_note: 'For reference only — kept strictly confidential',
+    income_note: 'Only you can view your individual amount. An average is shown once at least three people report income for this supervisor.',
     cancel: 'Cancel',
     submit_btn: 'Submit Review',
     submitting: 'Submitting…',

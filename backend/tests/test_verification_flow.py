@@ -26,7 +26,7 @@ from botocore.exceptions import ClientError
 # fake Lambda environment so database.py selects NullPool (SQLite rejects pool_size).
 _TMP_DIR = tempfile.mkdtemp(prefix="gc-test-")
 os.environ["DATABASE_URL"] = f"sqlite:///{os.path.join(_TMP_DIR, 'test.db')}"
-os.environ["SECRET_KEY"] = "test-secret"
+os.environ["SECRET_KEY"] = "verification-flow-test-only-signing-key"
 os.environ["AWS_LAMBDA_FUNCTION_NAME"] = "pytest"
 
 from fastapi.testclient import TestClient  # noqa: E402

@@ -155,7 +155,7 @@ export const zh = {
     submitting: '提交中…',
     // Comment form
     comment_placeholder: '建议从以下方面分享：\n1. 自证与导师的关系（如导师的口头禅/特征辨识）\n2. 学术水平\n3. 学生培养\n4. 身心健康（工作时间、师生关系）\n5. 科研资源\n6. 生活补助\n7. 学术道德',
-    post_anonymous: '匿名发布',
+    post_anonymous: '匿名发表评论。若同时评分，评分会单独显示您的昵称。',
     tos_agree: '我了解并同意本站',
     tos_link: '服务条款与免责声明',
     privacy_note1: '研选尊重并保护所有用户的个人隐私权，用户的个人资料，非经用户许可或根据相关法律法规的强制性规定，研选不会主动地泄露给第三方。',
@@ -391,7 +391,7 @@ export const zh = {
     sub_scores_section: '分项评分（可选）',
     income_section: '毕业首年收入（可选）',
     income_placeholder: '请输入数字，单位：人民币',
-    income_note: '仅供参考，严格保密',
+    income_note: '仅本人可查看个人填报金额。同一导师有至少三人填报后才显示平均收入。',
     cancel: '取消',
     submit_btn: '提交评价',
     submitting: '提交中…',

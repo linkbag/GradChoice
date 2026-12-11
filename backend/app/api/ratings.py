@@ -25,6 +25,8 @@ def _to_response(rating: Rating, user_id: uuid.UUID | None, db: Session) -> Rati
     if rating.user:
         display_name = rating.user.display_name
     r = RatingResponse.model_validate(rating)
+    if user_id != rating.user_id:
+        r.first_year_income = None
     r.user_vote = vote
     r.display_name = display_name
     return r
@@ -58,7 +60,7 @@ def create_rating(
     db: Session = Depends(get_db),
 ):
     """提交导师评分（每位导师只能评一次，无需邮箱认证）"""
-    sup = db.query(Supervisor).filter(Supervisor.id == rating_in.supervisor_id).first()
+    sup = db.query(Supervisor).filter(Supervisor.id == rating_in.supervisor_id).with_for_update().first()
     if not sup:
         raise HTTPException(status_code=404, detail="导师不存在")
 
@@ -80,6 +82,7 @@ def create_rating(
         score_stipend=rating_in.score_stipend,
         score_resources=rating_in.score_resources,
         score_ethics=rating_in.score_ethics,
+        first_year_income=rating_in.first_year_income,
     )
     db.add(rating)
     db.flush()
@@ -122,7 +125,7 @@ def update_rating(
     db: Session = Depends(get_db),
 ):
     """修改自己的评分"""
-    rating = db.query(Rating).filter(Rating.id == rating_id).first()
+    rating = db.query(Rating).filter(Rating.id == rating_id).with_for_update().first()
     if not rating:
         raise HTTPException(status_code=404, detail="评分不存在")
     if rating.user_id != current_user.id:
@@ -132,7 +135,7 @@ def update_rating(
         setattr(rating, field, val)
     db.flush()
 
-    sup = db.query(Supervisor).filter(Supervisor.id == rating.supervisor_id).first()
+    sup = db.query(Supervisor).filter(Supervisor.id == rating.supervisor_id).with_for_update().first()
     if sup:
         _refresh_supervisor_cache(db, sup, rating.supervisor_id)
 
@@ -148,7 +151,7 @@ def delete_rating(
     db: Session = Depends(get_db),
 ):
     """删除自己的评分"""
-    rating = db.query(Rating).filter(Rating.id == rating_id).first()
+    rating = db.query(Rating).filter(Rating.id == rating_id).with_for_update().first()
     if not rating:
         raise HTTPException(status_code=404, detail="评分不存在")
     if rating.user_id != current_user.id:
@@ -158,7 +161,7 @@ def delete_rating(
     db.delete(rating)
     db.flush()
 
-    sup = db.query(Supervisor).filter(Supervisor.id == supervisor_id).first()
+    sup = db.query(Supervisor).filter(Supervisor.id == supervisor_id).with_for_update().first()
     if sup:
         _refresh_supervisor_cache(db, sup, supervisor_id)
 
@@ -173,7 +176,7 @@ def vote_rating(
     db: Session = Depends(get_db),
 ):
     """对评分投票（有用/无用）"""
-    rating = db.query(Rating).filter(Rating.id == rating_id).first()
+    rating = db.query(Rating).filter(Rating.id == rating_id).with_for_update().first()
     if not rating:
         raise HTTPException(status_code=404, detail="评分不存在")
     if rating.user_id == current_user.id:
