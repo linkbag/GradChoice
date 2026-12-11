@@ -151,8 +151,6 @@ jobs:
 
       - name: Create or get API Gateway
         id: api-gw
-        env:
-          AWS_REGION_VAL: ${{ secrets.AWS_REGION }}
         run: |
           # Check if API already exists
           API_ID=$(aws apigatewayv2 get-apis \
@@ -222,12 +220,11 @@ jobs:
               "MaxAge":3600
             }' > /dev/null
 
-          API_URL="https://${API_ID}.execute-api.${AWS_REGION_VAL}.amazonaws.com/prod"
-          echo "api_url=${API_URL}" >> $GITHUB_OUTPUT
-          echo "API URL: ${API_URL}"
+          # A full URL embeds AWS_REGION, which GitHub masks and drops from job outputs.
+          echo "api_id=$API_ID" >> "$GITHUB_OUTPUT"
 
     outputs:
-      api_url: ${{ steps.api-gw.outputs.api_url }}
+      api_id: ${{ steps.api-gw.outputs.api_id }}
 
   # ──────────────────────────────────────────────
   # Frontend: React → Cloudflare Pages
@@ -237,6 +234,15 @@ jobs:
     needs: deploy-backend
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve the deployed API in this job
+        env:
+          GATEWAY_ID: ${{ needs.deploy-backend.outputs.api_id }}
+          GATEWAY_REGION: ${{ secrets.AWS_REGION }}
+        run: |
+          set -eu
+          [[ "$GATEWAY_ID" =~ ^[a-z0-9]+$ && "$GATEWAY_REGION" =~ ^[a-z0-9-]+$ ]]
+          echo "API_URL=https://$GATEWAY_ID.execute-api.$GATEWAY_REGION.amazonaws.com/prod" >> "$GITHUB_ENV"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -250,12 +256,17 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         env:
-          HOME_COUNTS_URL: ${{ needs.deploy-backend.outputs.api_url }}/analytics/home-counts
+          PUBLIC_HOME_COUNTS_URL: https://gradchoice.org/api/analytics/home-counts
           PREVIOUS_HOME_COUNTS_URL: https://gradchoice.org/home-counts.json
         # No VITE_API_URL: production talks to /api on the same origin,
         # served by frontend/functions/api/[[path]].ts which proxies to
         # API Gateway with Cloudflare edge caching.
-        run: npm run build
+        run: |
+          HOME_COUNTS_URL="$API_URL/analytics/home-counts" npm run build
+          if ! test -s dist/home-counts.json; then
+            echo "::error::Missing validated homepage snapshot. Keeping the current Pages deployment."
+            exit 1
+          fi
 
       - name: Create Cloudflare Pages project (if needed)
         env:
@@ -266,7 +277,6 @@ jobs:
 
       - name: Configure the Pages proxy for the deployed API
         env:
-          API_URL: ${{ needs.deploy-backend.outputs.api_url }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
